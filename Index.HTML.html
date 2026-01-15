@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analizador de Estacionalidad v3.1 (Fixed)</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        /* Estilos idénticos a la versión anterior para mantener consistencia */
+        :root { --primary: #2563eb; --danger: #dc2626; --success: #16a34a; --bg: #f8fafc; --card: #ffffff; --text: #1e293b; }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background-color: var(--bg); color: var(--text); padding: 20px; margin: 0; }
+        .container { max-width: 100%; margin: 0 auto; padding: 0 20px; }
+        header { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; }
+        h1 { margin: 0; font-size: 1.4rem; color: #0f172a; }
+        .controls { display: flex; gap: 10px; align-items: center; background: #f1f5f9; padding: 5px 10px; border-radius: 6px; }
+        select { padding: 8px; border-radius: 4px; border: 1px solid #cbd5e1; font-size: 0.95rem; background: white; cursor: pointer;}
+        .grid { display: grid; grid-template-columns: 1fr 2fr; gap: 20px; }
+        @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+        .card { background: var(--card); padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); border: 1px solid #e2e8f0; }
+        .table-wrapper { overflow-x: auto; margin-bottom: 15px; border: 1px solid #e2e8f0; border-radius: 6px; background: white; }
+        table { border-collapse: collapse; font-size: 0.85rem; width: 100%; }
+        th, td { padding: 6px 8px; text-align: center; border-bottom: 1px solid #e2e8f0; border-right: 1px solid #f1f5f9; white-space: nowrap; }
+        th { background-color: #f8fafc; font-weight: 600; color: #475569; position: sticky; left: 0; }
+        input[type="number"] { width: 60px; padding: 4px; border: 1px solid #cbd5e1; border-radius: 3px; text-align: right; font-family: monospace; font-size: 0.9rem; }
+        input[type="number"]:focus { border-color: var(--primary); outline: none; background: #eff6ff; }
+        .btn-group { display: flex; gap: 8px; margin-top: 15px; }
+        button { flex: 1; padding: 10px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; transition: 0.2s; color: white; font-size: 0.9rem;}
+        .btn-primary { background-color: var(--primary); } .btn-primary:hover { background-color: #1d4ed8; }
+        .btn-secondary { background-color: #64748b; } .btn-add { background-color: #059669; width: auto; padding: 5px 12px; font-size: 0.8rem;}
+        .btn-danger { background-color: #ef4444; }
+        .indices-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 8px; margin-bottom: 20px; max-height: 300px; overflow-y: auto; }
+        .metric { text-align: center; padding: 6px; border-radius: 4px; background: #f8fafc; border: 1px solid #e2e8f0; }
+        .metric h4 { margin: 0; font-size: 0.7rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; }
+        .metric div { font-size: 0.95rem; font-weight: bold; margin-top: 2px; }
+        .badge-danger { color: var(--danger); } .badge-success { color: var(--success); }
+        .analysis-text { font-size: 0.9rem; line-height: 1.5; margin-top: 15px; padding: 12px; background: #eff6ff; border-left: 4px solid var(--primary); border-radius: 4px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <div>
+            <h1>Análisis de Estacionalidad v3.1</h1>
+            <p style="margin:0; color:#64748b; font-size:0.9rem">Multi-Periodo (Corrección Impares)</p>
+        </div>
+        <div class="controls">
+            <label for="periodicity">División Anual:</label>
+            <select id="periodicity" onchange="changePeriodicity()">
+                <option value="2">Semestral (2)</option>
+                <option value="3">Cuatrimestral (3)</option>
+                <option value="4" selected>Trimestral (4)</option>
+                <option value="6">Bimestral (6)</option>
+                <option value="12">Mensual (12)</option>
+                <option value="52">Semanal (52)</option>
+            </select>
+        </div>
+    </header>
+
+    <div class="grid">
+        <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 10px;">
+                <h3>Datos Históricos</h3>
+                <button onclick="addYearRow()" class="btn-add">+ Año</button>
+            </div>
+            
+            <form id="dataForm">
+                <div class="table-wrapper">
+                    <table id="inputTable">
+                        <thead><tr id="headerRow"></tr></thead>
+                        <tbody id="tableBody"></tbody>
+                    </table>
+                </div>
+                
+                <div class="btn-group">
+                    <button type="button" class="btn-primary" onclick="calculateSeasonality()">CALCULAR ÍNDICES</button>
+                </div>
+                <div class="btn-group">
+                    <button type="button" class="btn-secondary" onclick="loadExampleData()">Generar Demo</button>
+                    <button type="button" class="btn-danger" onclick="resetTable()">Limpiar</button>
+                </div>
+            </form>
+        </div>
+
+        <div class="card">
+            <h3>Perfil Estacional (Indices)</h3>
+            <div id="indicesGrid" class="indices-grid">
+                <div style="grid-column: 1/-1; text-align:center; color:#94a3b8; padding: 20px;">Configure y calcule...</div>
+            </div>
+            <canvas id="seasonalChart" style="max-height: 220px;"></canvas>
+            <div id="analysisOutput" class="analysis-text" style="display:none;"></div>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top: 20px;">
+        <h3>Tendencia vs Realidad</h3>
+        <canvas id="trendChart" style="max-height: 350px;"></canvas>
+    </div>
+</div>
+
+<script>
+    let currentPeriodicity = 4;
+    let currentYears = []; 
+    let baseYear = 2022;
+    let salesChartInstance = null;
+    let indicesChartInstance = null;
+
+    function getPeriodLabel(index) {
+        if (currentPeriodicity === 2) return `S${index}`;
+        if (currentPeriodicity === 3) return `C${index}`; // Cuatrimestre
+        if (currentPeriodicity === 4) return `Q${index}`;
+        if (currentPeriodicity === 6) return `B${index}`;
+        if (currentPeriodicity === 12) return ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'][index-1];
+        if (currentPeriodicity === 52) return `W${index}`;
+        return `P${index}`;
+    }
+
+    function init() { resetTable(); }
+
+    function changePeriodicity() {
+        const select = document.getElementById('periodicity');
+        currentPeriodicity = parseInt(select.value);
+        resetTable();
+    }
+
+    function setupHeaders() {
+        const headerRow = document.getElementById('headerRow');
+        headerRow.innerHTML = '<th style="background:#f1f5f9; min-width:50px;">Año</th>';
+        for (let i = 1; i <= currentPeriodicity; i++) {
+            headerRow.innerHTML += `<th>${getPeriodLabel(i)}</th>`;
+        }
+    }
+
+    function resetTable() {
+        currentYears = [];
+        setupHeaders();
+        document.getElementById('tableBody').innerHTML = '';
+        document.getElementById('indicesGrid').innerHTML = '<div style="grid-column: 1/-1; text-align:center; color:#94a3b8; padding:20px;">Esperando datos...</div>';
+        document.getElementById('analysisOutput').style.display = 'none';
+        if(salesChartInstance) salesChartInstance.destroy();
+        if(indicesChartInstance) indicesChartInstance.destroy();
+
+        // Cargar años suficientes
+        let yearsToAdd = currentPeriodicity <= 3 ? 4 : 3; // Para cuatrimestral necesitamos más años para suavizar bien
+        for(let i=0; i<yearsToAdd; i++) addYearRow(baseYear + i);
+    }
+
+    function addYearRow(specificYear = null) {
+        const tbody = document.getElementById('tableBody');
+        const nextYear = specificYear || (currentYears.length > 0 ? currentYears[currentYears.length - 1] + 1 : baseYear);
+        currentYears.push(nextYear);
+        let rowHtml = `<tr><td style="background:#f8fafc; font-weight:bold;">${nextYear}</td>`;
+        for (let i = 1; i <= currentPeriodicity; i++) {
+            rowHtml += `<td><input type="number" class="data-input" data-year="${nextYear}" data-period="${i}" placeholder="-"></td>`;
+        }
+        rowHtml += `</tr>`;
+        tbody.insertAdjacentHTML('beforeend', rowHtml);
+    }
+
+    function loadExampleData() {
+        const inputs = document.querySelectorAll('.data-input');
+        let baseValue = 1000;
+        let trend = 2000 / inputs.length;
+        inputs.forEach((input, index) => {
+            let t = index; 
+            // Crear un patrón claro para Cuatrimestral: C1 bajo, C2 medio, C3 alto
+            let seasonality = 0;
+            let periodInYear = (index % currentPeriodicity); // 0, 1, 2 para Cuatrimestral
+            
+            // Simulación senoidal adaptada
+            seasonality = Math.sin((periodInYear / currentPeriodicity) * 2 * Math.PI) * (baseValue * 0.25);
+            
+            let noise = (Math.random() - 0.5) * (baseValue * 0.05);
+            let val = baseValue + (trend * t) + seasonality + noise;
+            input.value = Math.round(val);
+        });
+        calculateSeasonality();
+    }
+
+    // --- CORRECCIÓN CRÍTICA AQUÍ ---
+    function calculateSeasonality() {
+        let rawData = [];
+        let labels = [];
+        let inputs = document.querySelectorAll('.data-input');
+        
+        inputs.forEach(input => {
+            let val = parseFloat(input.value);
+            if (!isNaN(val)) {
+                rawData.push(val);
+                labels.push(`${input.dataset.year}-${getPeriodLabel(input.dataset.period)}`);
+            }
+        });
+
+        if (rawData.length < currentPeriodicity * 2) {
+            alert(`Faltan datos. Necesita al menos ${currentPeriodicity * 2} periodos.`);
+            return;
+        }
+
+        let L = currentPeriodicity;
+        let cmaData = new Array(rawData.length).fill(null);
+        let ratios = new Array(rawData.length).fill(null);
+        let isEven = (L % 2 === 0);
+        let halfL = Math.floor(L / 2);
+
+        // --- CORRECCIÓN DE LÍMITES ---
+        // El bucle debe detenerse antes de salirse del array por la derecha
+        // Max index accesible es rawData.length - 1
+        // Para impar: necesitamos acceder hasta i + halfL. Por tanto i + halfL <= length - 1 -> i <= length - 1 - halfL
+        
+        let startIdx = halfL;
+        let endIdx = rawData.length - 1 - halfL; // CORREGIDO: Se restó 1 extra para asegurar bounds
+
+        for (let i = startIdx; i <= endIdx; i++) {
+            let sum = 0;
+            if (isEven) {
+                // Par (4, 12, etc): Promedio de dos ventanas
+                // Verificar que no nos salimos
+                if (i - halfL < 0 || i + halfL >= rawData.length) continue;
+
+                for(let j = i - halfL; j < i + halfL; j++) sum += rawData[j];
+                let ma1 = sum / L;
+
+                let sum2 = 0;
+                for(let j = i - halfL + 1; j <= i + halfL; j++) sum2 += rawData[j];
+                let ma2 = sum2 / L;
+
+                cmaData[i] = (ma1 + ma2) / 2;
+            } else {
+                // Impar (3, etc): Ventana simple centrada
+                // Verificar bounds
+                if (i - halfL < 0 || i + halfL >= rawData.length) continue;
+
+                for(let j = i - halfL; j <= i + halfL; j++) sum += rawData[j];
+                cmaData[i] = sum / L;
+            }
+
+            if (cmaData[i] && cmaData[i] !== 0) ratios[i] = rawData[i] / cmaData[i];
+        }
+
+        // Resto del cálculo igual...
+        let seasonalSums = new Array(L).fill(0);
+        let seasonalCounts = new Array(L).fill(0);
+
+        for (let i = 0; i < ratios.length; i++) {
+            if (ratios[i] !== null) {
+                let pIndex = i % L;
+                seasonalSums[pIndex] += ratios[i];
+                seasonalCounts[pIndex]++;
+            }
+        }
+
+        let rawIndices = [];
+        let totalRaw = 0;
+        for(let i=0; i<L; i++) {
+            // Protección contra división por cero si no hay suficientes datos
+            let val = seasonalCounts[i] > 0 ? seasonalSums[i] / seasonalCounts[i] : 1;
+            rawIndices.push(val);
+            totalRaw += val;
+        }
+
+        let adjustment = L / (totalRaw || L); // Protección NaN
+        let finalIndices = rawIndices.map(v => v * adjustment);
+
+        let deseasonalizedData = rawData.map((val, i) => val / (finalIndices[i % L] || 1));
+
+        renderResults(finalIndices, labels, rawData, deseasonalizedData);
+    }
+
+    function renderResults(indices, labels, raw, deseasonalized) {
+        const grid = document.getElementById('indicesGrid');
+        grid.innerHTML = '';
+        let maxI = Math.max(...indices);
+        let minI = Math.min(...indices);
+
+        indices.forEach((idx, i) => {
+            let color = idx > 1.02 ? 'badge-success' : (idx < 0.98 ? 'badge-danger' : '');
+            let bg = idx === maxI ? '#dcfce7' : (idx === minI ? '#fee2e2' : '#ffffff');
+            grid.innerHTML += `<div class="metric" style="background:${bg}"><h4>${getPeriodLabel(i+1)}</h4><div class="${color}">${idx.toFixed(2)}</div></div>`;
+        });
+
+        document.getElementById('analysisOutput').innerHTML = `<strong>Diagnóstico:</strong> Pico en <b>${getPeriodLabel(indices.indexOf(maxI)+1)}</b> y valle en <b>${getPeriodLabel(indices.indexOf(minI)+1)}</b>.`;
+        document.getElementById('analysisOutput').style.display = 'block';
+
+        if (indicesChartInstance) indicesChartInstance.destroy();
+        indicesChartInstance = new Chart(document.getElementById('seasonalChart'), {
+            type: 'bar',
+            data: { labels: indices.map((_,i)=>getPeriodLabel(i+1)), datasets: [{ label: 'Índice', data: indices, backgroundColor: indices.map(v=>v>=1?'#16a34a':'#dc2626') }] },
+            options: { responsive: true, plugins: { legend: {display:false} } }
+        });
+
+        if (salesChartInstance) salesChartInstance.destroy();
+        salesChartInstance = new Chart(document.getElementById('trendChart'), {
+            type: 'line',
+            data: { labels: labels, datasets: [{ label: 'Real', data: raw, borderColor: '#2563eb', fill:false, tension:0.2 }, { label: 'Desestacionalizado', data: deseasonalized, borderColor: '#64748b', borderDash:[5,5] }] },
+            options: { responsive: true, interaction: { mode: 'index', intersect: false } }
+        });
+    }
+
+    init();
+</script>
+
+</body>
+</html>
